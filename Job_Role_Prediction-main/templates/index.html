@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Role Prediction System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>Job Role Prediction System</h1>
+            <p class="subtitle">Upload your resume to discover the best matching job roles</p>
+        </header>
+
+        <div class="upload-section">
+            <div class="upload-box" id="uploadBox">
+                <div class="upload-icon">📄</div>
+                <h3>Drop your resume here or click to browse</h3>
+                <p>Supports PDF, PNG, JPG, JPEG (Max 16MB)</p>
+                <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg" hidden>
+                <button class="browse-btn" onclick="document.getElementById('fileInput').click()">
+                    Browse Files
+                </button>
+            </div>
+            <div id="fileName" class="file-name"></div>
+            <button id="predictBtn" class="predict-btn" style="display: none;">
+                Analyze Resume
+            </button>
+        </div>
+
+        <div id="loadingSpinner" class="loading-spinner" style="display: none;">
+            <div class="spinner"></div>
+            <p>Analyzing your resume...</p>
+        </div>
+
+        <div id="resultsSection" class="results-section" style="display: none;">
+            <div class="result-header">
+                <h2>Analysis Results</h2>
+                <div class="predicted-role-badge">
+                    <span class="badge-label">Top Match:</span>
+                    <span id="predictedRole" class="badge-value"></span>
+                </div>
+            </div>
+
+            <div class="content-grid">
+                <div class="card extracted-text-card">
+                    <h3>Extracted Resume Text</h3>
+                    <div id="extractedText" class="extracted-text"></div>
+                </div>
+
+                <div class="predictions-container">
+                    <div class="card chart-card">
+                        <h3>Top 3 Job Role Predictions</h3>
+                        <canvas id="predictionChart"></canvas>
+                    </div>
+
+                    <div class="card table-card">
+                        <h3>Prediction Details</h3>
+                        <table id="predictionTable">
+                            <thead>
+                                <tr>
+                                    <th>Rank</th>
+                                    <th>Job Role</th>
+                                    <th>Match Probability</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tableBody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <button class="reset-btn" onclick="resetForm()">
+                Analyze Another Resume
+            </button>
+        </div>
+
+        <div id="errorSection" class="error-section" style="display: none;">
+            <div class="error-message">
+                <span class="error-icon">⚠️</span>
+                <p id="errorText"></p>
+            </div>
+            <button class="reset-btn" onclick="resetForm()">
+                Try Again
+            </button>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>Job Role Prediction System | ML-Powered Resume Analysis</p>
+    </footer>
+
+    <script>
+        let selectedFile = null;
+        let chartInstance = null;
+
+        const uploadBox = document.getElementById('uploadBox');
+        const fileInput = document.getElementById('fileInput');
+        const fileName = document.getElementById('fileName');
+        const predictBtn = document.getElementById('predictBtn');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const resultsSection = document.getElementById('resultsSection');
+        const errorSection = document.getElementById('errorSection');
+
+        uploadBox.addEventListener('click', () => fileInput.click());
+
+        uploadBox.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadBox.classList.add('drag-over');
+        });
+
+        uploadBox.addEventListener('dragleave', () => {
+            uploadBox.classList.remove('drag-over');
+        });
+
+        uploadBox.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadBox.classList.remove('drag-over');
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                handleFileSelect(files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFileSelect(e.target.files[0]);
+            }
+        });
+
+        function handleFileSelect(file) {
+            const validTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
+            if (!validTypes.includes(file.type)) {
+                showError('Invalid file type. Please upload PDF, PNG, JPG, or JPEG files.');
+                return;
+            }
+
+            if (file.size > 16 * 1024 * 1024) {
+                showError('File size exceeds 16MB limit.');
+                return;
+            }
+
+            selectedFile = file;
+            fileName.textContent = `Selected: ${file.name}`;
+            fileName.style.display = 'block';
+            predictBtn.style.display = 'block';
+            uploadBox.classList.add('file-selected');
+        }
+
+        predictBtn.addEventListener('click', async () => {
+            if (!selectedFile) return;
+
+            const formData = new FormData();
+            formData.append('file', selectedFile);
+
+            loadingSpinner.style.display = 'block';
+            predictBtn.style.display = 'none';
+            resultsSection.style.display = 'none';
+            errorSection.style.display = 'none';
+
+            try {
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    throw new Error(data.error);
+                }
+
+                displayResults(data);
+            } catch (error) {
+                showError(error.message || 'An error occurred during prediction.');
+            } finally {
+                loadingSpinner.style.display = 'none';
+            }
+        });
+
+        function displayResults(data) {
+            document.getElementById('predictedRole').textContent = data.predicted_role;
+            document.getElementById('extractedText').textContent = data.extracted_text;
+
+            const tableBody = document.getElementById('tableBody');
+            tableBody.innerHTML = '';
+
+            data.top_roles.forEach((role, index) => {
+                const row = document.createElement('tr');
+                if (index === 0) row.classList.add('top-prediction');
+
+                row.innerHTML = `
+                    <td>${index + 1}</td>
+                    <td>${role}</td>
+                    <td>
+                        <div class="progress-cell">
+                            <div class="progress-bar">
+                                <div class="progress-fill" style="width: ${data.top_probabilities[index]}%"></div>
+                            </div>
+                            <span class="progress-text">${data.top_probabilities[index].toFixed(2)}%</span>
+                        </div>
+                    </td>
+                `;
+                tableBody.appendChild(row);
+            });
+
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            const ctx = document.getElementById('predictionChart').getContext('2d');
+
+            const gradient1 = ctx.createLinearGradient(0, 0, 0, 300);
+            gradient1.addColorStop(0, 'rgba(102, 126, 234, 1)');
+            gradient1.addColorStop(1, 'rgba(118, 75, 162, 0.8)');
+
+            const gradient2 = ctx.createLinearGradient(0, 0, 0, 300);
+            gradient2.addColorStop(0, 'rgba(16, 185, 129, 1)');
+            gradient2.addColorStop(1, 'rgba(5, 150, 105, 0.8)');
+
+            const gradient3 = ctx.createLinearGradient(0, 0, 0, 300);
+            gradient3.addColorStop(0, 'rgba(251, 146, 60, 1)');
+            gradient3.addColorStop(1, 'rgba(249, 115, 22, 0.8)');
+
+            chartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: data.top_roles,
+                    datasets: [{
+                        label: 'Match Probability (%)',
+                        data: data.top_probabilities,
+                        backgroundColor: [gradient1, gradient2, gradient3],
+                        borderColor: [
+                            'rgba(102, 126, 234, 1)',
+                            'rgba(16, 185, 129, 1)',
+                            'rgba(251, 146, 60, 1)'
+                        ],
+                        borderWidth: 3,
+                        borderRadius: 12,
+                        hoverBackgroundColor: [
+                            'rgba(102, 126, 234, 0.9)',
+                            'rgba(16, 185, 129, 0.9)',
+                            'rgba(251, 146, 60, 0.9)'
+                        ]
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    animation: {
+                        duration: 1500,
+                        easing: 'easeInOutQuart'
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        },
+                        tooltip: {
+                            backgroundColor: 'rgba(30, 41, 59, 0.95)',
+                            padding: 16,
+                            titleFont: { size: 16, weight: 'bold' },
+                            bodyFont: { size: 14, weight: '600' },
+                            cornerRadius: 8,
+                            displayColors: false,
+                            callbacks: {
+                                label: function(context) {
+                                    return `Match Probability: ${context.parsed.y.toFixed(2)}%`;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                },
+                                font: { size: 13, weight: '600' },
+                                color: '#475569'
+                            },
+                            grid: {
+                                color: 'rgba(0, 0, 0, 0.06)',
+                                lineWidth: 1
+                            }
+                        },
+                        x: {
+                            ticks: {
+                                font: { size: 12, weight: '600' },
+                                color: '#1e293b',
+                                maxRotation: 0,
+                                minRotation: 0
+                            },
+                            grid: {
+                                display: false
+                            }
+                        }
+                    }
+                }
+            });
+
+            resultsSection.style.display = 'block';
+        }
+
+        function showError(message) {
+            document.getElementById('errorText').textContent = message;
+            errorSection.style.display = 'block';
+            loadingSpinner.style.display = 'none';
+            predictBtn.style.display = 'none';
+        }
+
+        function resetForm() {
+            selectedFile = null;
+            fileInput.value = '';
+            fileName.textContent = '';
+            fileName.style.display = 'none';
+            predictBtn.style.display = 'none';
+            resultsSection.style.display = 'none';
+            errorSection.style.display = 'none';
+            uploadBox.classList.remove('file-selected');
+
+            if (chartInstance) {
+                chartInstance.destroy();
+                chartInstance = null;
+            }
+        }
+    </script>
+</body>
+</html>
